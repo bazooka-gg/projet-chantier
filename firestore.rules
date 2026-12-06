@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function currentUserDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasRole(roles) {
+      return isSignedIn() && currentUserDoc().is_active == true && currentUserDoc().role in roles;
+    }
+
+    function canAccessProject(projectId) {
+      return hasRole(['administrateur', 'directeur']) ||
+        (isSignedIn() && projectId in currentUserDoc().assigned_project_ids);
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || hasRole(['administrateur', 'directeur', 'conducteur_travaux']));
+      allow write: if hasRole(['administrateur']);
+    }
+
+    match /projects/{projectId} {
+      allow read: if canAccessProject(projectId);
+      allow create: if hasRole(['administrateur', 'directeur', 'conducteur_travaux']);
+      allow update: if canAccessProject(projectId) && hasRole(['administrateur', 'directeur', 'conducteur_travaux', 'chef_chantier']);
+      allow delete: if hasRole(['administrateur']);
+    }
+
+    match /delivery_notes/{blId} {
+      allow read: if canAccessProject(resource.data.project_id);
+      allow create: if canAccessProject(request.resource.data.project_id) &&
+        hasRole(['administrateur', 'conducteur_travaux', 'chef_chantier', 'magasinier']);
+      allow update: if resource.data.status != 'valide' &&
+        canAccessProject(resource.data.project_id) &&
+        hasRole(['administrateur', 'directeur', 'conducteur_travaux', 'chef_chantier', 'magasinier']);
+      allow delete: if false;
+    }
+
+    match /inventory_movements/{mvId} {
+      allow read: if isSignedIn();
+      allow create: if hasRole(['administrateur', 'conducteur_travaux', 'chef_chantier', 'magasinier']);
+      allow update, delete: if false;
+    }
+
+    match /materials/{matId} {
+      allow read: if isSignedIn();
+      allow write: if hasRole(['administrateur', 'magasinier', 'conducteur_travaux']);
+    }
+
+    match /suppliers/{supId} {
+      allow read: if isSignedIn();
+      allow write: if hasRole(['administrateur', 'magasinier', 'conducteur_travaux']);
+    }
+
+    match /employees/{empId} {
+      allow read: if isSignedIn();
+      allow write: if hasRole(['administrateur', 'directeur', 'conducteur_travaux', 'chef_chantier']);
+    }
+
+    match /{collectionName}/{docId} {
+      allow read: if collectionName in [
+        'technical_lots', 'buildings', 'floors', 'zones',
+        'tasks', 'subtasks', 'task_comments', 'task_attachments',
+        'documents', 'document_versions', 'inspections', 'inspection_items',
+        'reservations', 'daily_reports', 'teams', 'employee_attendance', 'delivery_items'
+      ] && canAccessProject(resource.data.project_id);
+
+      allow create, update: if collectionName in [
+        'technical_lots', 'buildings', 'floors', 'zones',
+        'tasks', 'subtasks', 'task_comments', 'task_attachments',
+        'documents', 'document_versions', 'inspections', 'inspection_items',
+        'reservations', 'daily_reports', 'teams', 'employee_attendance', 'delivery_items'
+      ] && canAccessProject(request.resource.data.project_id) &&
+        hasRole(['administrateur', 'directeur', 'conducteur_travaux', 'chef_chantier', 'magasinier', 'technicien', 'controleur']);
+
+      allow delete: if hasRole(['administrateur']);
+    }
+  }
+}
